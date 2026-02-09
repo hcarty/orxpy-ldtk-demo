@@ -1,0 +1,9 @@
+.DS_Store
+*.log
+bin/*
+**/obj/**
+build/premake4
+build/premake4.exe
+build/mac
+build/linux
+build/windows
