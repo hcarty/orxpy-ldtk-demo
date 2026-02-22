@@ -2562,7 +2562,7 @@ class Coordinate:
         export_level_bg = from_bool(obj.get("exportLevelBg"))
         export_tiled = from_bool(obj.get("exportTiled"))
         external_levels = from_bool(obj.get("externalLevels"))
-        flags = from_list(Flag, obj.get("flags"))
+        flags = from_list(from_enum(Flag), obj.get("flags"))
         identifier_style = from_enum(IdentifierStyle)(obj.get("identifierStyle"))
         iid = from_str(obj.get("iid"))
         image_export_mode = from_enum(ImageExportMode)(obj.get("imageExportMode"))
