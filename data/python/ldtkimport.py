@@ -369,9 +369,15 @@ class LdtkMap(miniscroll.Mini):
       for world in self._project.worlds:
         levels.extend(world.levels)
 
+    level_names: list[str] = []
     for level in levels:
       level_name = _create_level_config(level, tilesets)
+      level_names.append(level_name)
       level = orx.object.create_from_config(level_name)
       if level is not None:
         level.set_parent(self.o)
         level.set_owner(self.o)
+
+    # Setting the ChildList property in config is not necessary but may be
+    # helpful for serializing and directly re-using the generated level config
+    orx.config.set_string("ChildList", "# ".join(level_names))
