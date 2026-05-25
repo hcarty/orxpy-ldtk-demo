@@ -6,6 +6,12 @@ This is a demo project showing one possible way to combine the [orx game engine]
 
 There is a web build available at <https://mulethief.com/games/orxpy-ldtk-demo/>
 
+## Building and running the project locally
+
+This is built from a basic orx project, using the `init` tool that orx provides to bootstrap new projects using the engine. The main step required is to copy the `premake4` executable for your operating system from your clone of the orx repo into [the build directory](build/). `premake4` can be found in `extern/premake/bin/` in a local orx clone that has been setup for local use.
+
+Run `premake4` in [build/](build/) to generate your platform's build files, then build and run. If you are using Visual Studio Code or one of its forks then you can use the [tasks provided with this project](.vscode/tasks.json) to run `premake4`, build the project, and run it. Those task definitions can be used as a reference for other editors and environments as well.
+
 ## What's in the project?
 
 - [testpy.ldtk](data/map/testpy.ldtk) is the LDtk world that for this project.
