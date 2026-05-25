@@ -1,7 +1,7 @@
 import enum
-import miniscroll
 import operator
 import orx
+import pyscroll
 
 class InputStatus(enum.Enum):
   Activated = 1
@@ -42,8 +42,8 @@ class RepeatableInput:
           self._time_since_activation = 0
         return valid
 
-class ParameterSwitcher(miniscroll.Mini):
-  def on_create(self) -> None:
+class ParameterSwitcher(pyscroll.ScrollObject):
+  def __init__(self) -> None:
     input_repeat_delay = 0.2
     self._NEXT_INPUT = RepeatableInput("Next", input_repeat_delay)
     self._PREVIOUS_INPUT = RepeatableInput("Previous", input_repeat_delay)

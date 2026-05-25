@@ -1,16 +1,16 @@
 import hud
 import ldtkimport
-import miniscroll
 import orx
 import player
+import pyscroll
 
 def init() -> None:
   # Register object config section names with miniscroll classes
-  miniscroll.classes = {
+  pyscroll.bind_all({
     "LdtkMap": ldtkimport.LdtkMap,
     "Player": player.Player,
     "ParameterSwitcher": hud.ParameterSwitcher,
-  }
+  })
 
   # Push [Main] as the default config section
   orx.config.push_section("Main")
@@ -42,4 +42,4 @@ def camera_update(dt: float) -> None:
 orx.on_camera_update = camera_update
 
 # Setup engine callbacks for miniscroll
-miniscroll.setup(init, update)
+pyscroll.setup(init, update)

@@ -1,5 +1,5 @@
-import miniscroll
 import orx
+import pyscroll
 
 def is_on_ground(
     pos: orx.vector.Vector,
@@ -73,7 +73,7 @@ class JumpTimer:
     else:
       self._coyote_time_remaining = max(self._coyote_time_remaining - dt, 0.0)
 
-class Player(miniscroll.Mini):
+class Player(pyscroll.ScrollObject):
   _size: orx.vector.Vector
   """Size of the object in world coordinates"""
   _pivot: orx.vector.Vector
@@ -87,7 +87,7 @@ class Player(miniscroll.Mini):
   _jump_timer: JumpTimer
   """Jump timer for the player"""
 
-  def on_create(self) -> None:
+  def __init__(self) -> None:
     # Object size and pivot
     self._size = orx.config.get_vector("Size")
     self._pivot = orx.config.get_vector("Pivot")

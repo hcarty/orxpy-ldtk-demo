@@ -10,9 +10,7 @@ extern "C"
 
 #include "orx.h"
 
-#define PK_IS_PUBLIC_INCLUDE
 #include "pocketpy.h"
-#undef PK_IS_PUBLIC_INCLUDE
 
   //! Defines
 
@@ -35,8 +33,6 @@ extern "C"
 #define orxPY_KZ_DEFAULT_PHYSICS_SEPARATE_EVENT_HANDLER "on_separate"
 #define orxPY_KZ_DEFAULT_SHADER_PARAM_EVENT_HANDLER "on_shader_param"
 
-#define orxPY_KZ_CLOCK_CALLBACKS_NAME "_callbacks"
-
   //! Custom Python types
 
   static py_Type tp_orxguid;
@@ -44,6 +40,7 @@ extern "C"
   static py_Type tp_orxobject;
   static py_Type tp_orxclock;
   static py_Type tp_orxviewport;
+  static py_Type tp_orxfx;
 
   //! Callbacks
 
@@ -52,6 +49,12 @@ extern "C"
   void orxPy_CameraUpdate(const orxCLOCK_INFO *_pstClockInfo, void *_pContext);
 
 #ifdef orxPY_IMPL
+
+#define orxPY_COMMAND_MAX_COUNT 32
+#define orxPY_COMMAND_MAX_ARG_COUNT 8
+
+#define orxPY_KZ_CLOCK_CALLBACKS_NAME "_callbacks"
+#define orxPY_KZ_COMMAND_CALLBACKS_NAME "_callbacks"
 
   //! Custom Python types - internal
   static py_Type tp_orxcallbackid;
@@ -97,27 +100,28 @@ extern "C"
 
 #define orxPY_KZ_LOG_TAG orxANSI_KZ_COLOR_FG_YELLOW "[PYTHON] " orxANSI_KZ_COLOR_RESET
 
-  void orxPy_Print(const orxSTRING zData)
+  void orxPy_Print(const orxSTRING _zData)
   {
-    orxLOG("%s", zData);
+    orxLOG("%s", _zData);
   }
 
   void orxPy_LogException()
   {
     orxSTRING zMessage = py_formatexc();
-    orxLOG("%s", zMessage);
+    orxDEBUG_PRINT(orxDEBUG_LEVEL_PLUGIN, orxPY_KZ_LOG_TAG "%s", zMessage);
     PK_FREE(zMessage);
   }
 
-  orxCHAR *orxPy_ReadSourceFromMain(const orxSTRING zPath)
+  orxCHAR *orxPy_ReadSourceFromMain(const orxSTRING _zPath, int *_piDataSize)
   {
     orxCHAR *pBuffer = orxNULL;
+    *_piDataSize = 0;
 
     // Load map resource
-    const orxCHAR *zResourceLocation = orxResource_Locate(orxPY_KZ_RESOURCE, zPath);
+    const orxCHAR *zResourceLocation = orxResource_Locate(orxPY_KZ_RESOURCE, _zPath);
     if (zResourceLocation != orxNULL)
     {
-      orxLOG(orxPY_KZ_LOG_TAG "Loading %s from %s", zPath, zResourceLocation);
+      orxDEBUG_PRINT(orxDEBUG_LEVEL_PLUGIN, orxPY_KZ_LOG_TAG "Loading %s from %s", _zPath, zResourceLocation);
       orxHANDLE hResource = orxResource_Open(zResourceLocation, orxFALSE);
       orxASSERT(hResource != orxHANDLE_UNDEFINED);
 
@@ -129,6 +133,7 @@ extern "C"
       orxResource_Close(hResource);
       orxASSERT(s64Read == s64Size - 1);
       pBuffer[s64Read] = orxCHAR_NULL;
+      *_piDataSize = s64Read;
     }
 
     return pBuffer;
@@ -139,28 +144,30 @@ extern "C"
     orxBOOL bContinue;
     const orxSTRING zPath;
     orxCHAR *pBuffer;
+    int iDataSize;
   } orxPY_IO_TASK_CONTEXT;
 
-  orxSTATUS orxPy_ReadSourceTask(void *pContext)
+  orxSTATUS orxPy_ReadSourceTask(void *_pContext)
   {
-    orxASSERT(pContext != orxNULL);
+    orxASSERT(_pContext != orxNULL);
 
-    orxPY_IO_TASK_CONTEXT *pstContext = (orxPY_IO_TASK_CONTEXT *)pContext;
+    orxPY_IO_TASK_CONTEXT *pstContext = (orxPY_IO_TASK_CONTEXT *)_pContext;
 
-    pstContext->pBuffer = orxPy_ReadSourceFromMain(pstContext->zPath);
+    pstContext->pBuffer = orxPy_ReadSourceFromMain(pstContext->zPath, &(pstContext->iDataSize));
     pstContext->bContinue = orxTRUE;
 
     return orxSTATUS_SUCCESS;
   }
 
-  orxCHAR *orxPy_ReadSourceFromThread(const orxSTRING zPath)
+  orxCHAR *orxPy_ReadSourceFromThread(const orxSTRING _zPath, int *_piDataSize)
   {
-    orxU32 u32Length = orxString_GetLength(zPath) + 1;
+    orxU32 u32Length = orxString_GetLength(_zPath) + 1;
 
     volatile orxPY_IO_TASK_CONTEXT stContext;
     stContext.bContinue = orxFALSE;
-    stContext.zPath = zPath;
+    stContext.zPath = _zPath;
     stContext.pBuffer = orxNULL;
+    stContext.iDataSize = 0;
 
     orxSTATUS eStatus = orxThread_RunTask(orxNULL, orxPy_ReadSourceTask, orxNULL, (void *)&stContext);
 
@@ -171,28 +178,29 @@ extern "C"
       orxThread_Yield();
     }
 
+    *_piDataSize = stContext.iDataSize;
     return stContext.pBuffer;
   }
 
-  orxCHAR *orxPy_ReadSource(const orxSTRING zPath)
+  orxCHAR *orxPy_ReadSource(const orxSTRING _zPath, int *_iDataSize)
   {
     if (orxThread_GetCurrent() == orxTHREAD_KU32_MAIN_THREAD_ID)
     {
-      return orxPy_ReadSourceFromMain(zPath);
+      return orxPy_ReadSourceFromMain(_zPath, _iDataSize);
     }
     else
     {
-      return orxPy_ReadSourceFromThread(zPath);
+      return orxPy_ReadSourceFromThread(_zPath, _iDataSize);
     }
   }
 
-  orxSTATUS orxPy_Call(py_ItemRef pyCallable)
+  orxSTATUS orxPy_Call(py_ItemRef _pyCallable)
   {
     orxSTATUS eResult = orxSTATUS_FAILURE;
 
-    if (pyCallable != orxNULL)
+    if (_pyCallable != orxNULL)
     {
-      if (py_call(pyCallable, 0, orxNULL))
+      if (py_call(_pyCallable, 0, orxNULL))
       {
         eResult = orxSTATUS_SUCCESS;
       }
@@ -206,16 +214,13 @@ extern "C"
     return eResult;
   }
 
-  orxSTATUS orxPy_Call1(py_ItemRef pyCallable, py_Ref pyArg)
+  orxSTATUS orxPy_Call1(py_ItemRef _pyCallable, py_Ref _pyArg)
   {
     orxSTATUS eResult = orxSTATUS_FAILURE;
 
-    if (pyCallable != orxNULL)
+    if (_pyCallable != orxNULL)
     {
-      py_push(pyCallable);
-      py_pushnil();
-      py_push(pyArg);
-      if (py_vectorcall(1, 0))
+      if (py_call(_pyCallable, 1, _pyArg))
       {
         eResult = orxSTATUS_SUCCESS;
       }
@@ -229,13 +234,17 @@ extern "C"
     return eResult;
   }
 
-  orxSTATUS orxPy_CallN(py_Ref pyCallable, orxS32 s32Argc, py_Ref pyArgv)
+  /// pocketpy's register returned by `py_r[0-7]`/`py_getreg` are
+  /// sequential in memory, so the arguments to `orxPy_CallN` can be
+  /// passed in by via these registers as long as sequential
+  /// registers are used.
+  orxSTATUS orxPy_CallN(py_Ref _pyCallable, orxS32 _s32Argc, py_Ref _pyArgv)
   {
     orxSTATUS eResult = orxSTATUS_FAILURE;
 
-    if (pyCallable != orxNULL)
+    if (_pyCallable != orxNULL)
     {
-      if (py_call(pyCallable, s32Argc, pyArgv))
+      if (py_call(_pyCallable, _s32Argc, _pyArgv))
       {
         eResult = orxSTATUS_SUCCESS;
       }
@@ -359,6 +368,21 @@ extern "C"
     ARG_PTR(orxVECTOR, pVector##index, index); \
     name = pVector##index;                     \
   } while (0)
+#define ARG_VECTOR_OR_NONE(name, index)          \
+  orxVECTOR *name;                               \
+  do                                             \
+  {                                              \
+    if (py_isnone(py_arg(index)))                \
+    {                                            \
+      name = orxNULL;                            \
+    }                                            \
+    else                                         \
+    {                                            \
+      PY_CHECK_ARG_TYPE(index, tp_orxvector);    \
+      ARG_PTR(orxVECTOR, pVector##index, index); \
+      name = pVector##index;                     \
+    }                                            \
+  } while (0)
 #define ARG_OBJECT_OR_NONE(name, index)       \
   orxOBJECT *name;                            \
   do                                          \
@@ -404,6 +428,14 @@ extern "C"
       ARG_PTR(orxVIEWPORT *, p##name, index);   \
       name = *p##name;                          \
     }                                           \
+  } while (0)
+#define ARG_FX(name, index)             \
+  orxFX *name;                          \
+  do                                    \
+  {                                     \
+    PY_CHECK_ARG_TYPE(index, tp_orxfx); \
+    ARG_PTR(orxFX *, p##name, index);   \
+    name = *p##name;                    \
   } while (0)
 
 // Binding return value handling
@@ -465,49 +497,68 @@ extern "C"
       return true;                       \
     }                                    \
   } while (0)
+#define RETURN_FX_OR_NONE(V)       \
+  do                               \
+  {                                \
+    if (V == orxNULL)              \
+    {                              \
+      RETURN_NONE;                 \
+    }                              \
+    else                           \
+    {                              \
+      py_neworxfx(py_retval(), V); \
+      return true;                 \
+    }                              \
+  } while (0)
 
   // Function wrappers
 
   // Helpers
 
-  void py_neworxguid(py_OutRef pyOut, orxU64 _u64GUID)
+  void py_neworxguid(py_OutRef _pyOut, orxU64 _u64GUID)
   {
-    orxU64 *pu64GUID = (orxU64 *)py_newobject(pyOut, tp_orxguid, 0, sizeof(orxU64));
+    orxU64 *pu64GUID = (orxU64 *)py_newobject(_pyOut, tp_orxguid, 0, sizeof(orxU64));
     *pu64GUID = _u64GUID;
   }
 
-  void py_neworxobject(py_OutRef pyOut, orxOBJECT *_pstObject)
+  void py_neworxobject(py_OutRef _pyOut, orxOBJECT *_pstObject)
   {
-    orxOBJECT **ppstObject = (orxOBJECT **)py_newobject(pyOut, tp_orxobject, 0, sizeof(orxOBJECT *));
+    orxOBJECT **ppstObject = (orxOBJECT **)py_newobject(_pyOut, tp_orxobject, 0, sizeof(orxOBJECT *));
     *ppstObject = _pstObject;
   }
 
-  void py_neworxvector(py_OutRef pyOut, orxVECTOR *_pvVector)
+  void py_neworxvector(py_OutRef _pyOut, orxVECTOR *_pvVector)
   {
-    orxVECTOR *pvVector = (orxVECTOR *)py_newobject(pyOut, tp_orxvector, 0, sizeof(orxVECTOR));
+    orxVECTOR *pvVector = (orxVECTOR *)py_newobject(_pyOut, tp_orxvector, 0, sizeof(orxVECTOR));
     orxVector_Copy(pvVector, _pvVector);
   }
 
-  void py_neworxclock(py_OutRef pyOut, orxCLOCK *_pstClock)
+  void py_neworxclock(py_OutRef _pyOut, orxCLOCK *_pstClock)
   {
-    orxCLOCK **ppstClock = (orxCLOCK **)py_newobject(pyOut, tp_orxclock, 0, sizeof(orxCLOCK *));
+    orxCLOCK **ppstClock = (orxCLOCK **)py_newobject(_pyOut, tp_orxclock, 0, sizeof(orxCLOCK *));
     *ppstClock = _pstClock;
   }
 
-  void py_neworxviewport(py_OutRef pyOut, orxVIEWPORT *_pstViewport)
+  void py_neworxviewport(py_OutRef _pyOut, orxVIEWPORT *_pstViewport)
   {
-    orxVIEWPORT **ppstViewport = (orxVIEWPORT **)py_newobject(pyOut, tp_orxviewport, 0, sizeof(orxVIEWPORT *));
+    orxVIEWPORT **ppstViewport = (orxVIEWPORT **)py_newobject(_pyOut, tp_orxviewport, 0, sizeof(orxVIEWPORT *));
     *ppstViewport = _pstViewport;
   }
 
-  void py_neworxcallbackid(py_OutRef pyOut, py_Ref _pyCallback)
+  void py_neworxfx(py_OutRef _pyOut, orxFX *_pstFX)
   {
-    py_i64 **ppiCallbackKey = (py_i64 **)py_newobject(pyOut, tp_orxcallbackid, 1, sizeof(py_i64 *));
-    *ppiCallbackKey = PK_MALLOC(sizeof(py_i64 *));
+    orxFX **ppstFX = (orxFX **)py_newobject(_pyOut, tp_orxfx, 0, sizeof(orxFX *));
+    *ppstFX = _pstFX;
+  }
+
+  void py_neworxcallbackid(py_OutRef _pyOut, py_Ref _pyCallback)
+  {
+    py_i64 **ppiCallbackKey = (py_i64 **)py_newobject(_pyOut, tp_orxcallbackid, 1, sizeof(py_i64 *));
+    *ppiCallbackKey = (py_i64 *)PK_MALLOC(sizeof(py_i64));
     **ppiCallbackKey = sstPy.i64CallbackIDCounter;
     sstPy.i64CallbackIDCounter++;
 
-    py_setslot(pyOut, 0, _pyCallback);
+    py_setslot(_pyOut, 0, _pyCallback);
   }
 
   // Resource functions
@@ -681,7 +732,7 @@ extern "C"
   {
     PY_CHECK_ARGC(2);
     OBJECT;
-    ARG_OBJECT(pstOwner, 1);
+    ARG_OBJECT_OR_NONE(pstOwner, 1);
     orxObject_SetOwner(pstObject, (void *)pstOwner);
     RETURN_NONE;
   }
@@ -886,7 +937,7 @@ extern "C"
   {
     PY_CHECK_ARGC(2);
     OBJECT;
-    ARG_PTR(orxOBJECT, pstParent, 1);
+    ARG_OBJECT(pstParent, 1);
     orxObject_Attach(pstObject, (void *)pstParent);
     RETURN_NONE;
   }
@@ -1057,7 +1108,7 @@ extern "C"
   {
     PY_CHECK_ARGC(2);
     OBJECT;
-    ARG_VECTOR(vGravity, 1);
+    ARG_VECTOR_OR_NONE(vGravity, 1);
     orxObject_SetCustomGravity(pstObject, vGravity);
     RETURN_NONE;
   }
@@ -1067,8 +1118,15 @@ extern "C"
     PY_CHECK_ARGC(1);
     OBJECT;
     orxVECTOR vGravity = orxVECTOR_0;
-    orxObject_GetCustomGravity(pstObject, &vGravity);
-    RETURN_VECTOR(&vGravity);
+    orxVECTOR *pvGravity = orxObject_GetCustomGravity(pstObject, &vGravity);
+    if (pvGravity)
+    {
+      RETURN_VECTOR(&vGravity);
+    }
+    else
+    {
+      RETURN_NONE;
+    }
   }
 
   BIND(Object, get_mass)
@@ -1454,6 +1512,7 @@ extern "C"
       }
     }
 
+    orxSTATUS eResult = orxSTATUS_SUCCESS;
     ARG_BOOL(bRecursive, 3);
     if (bRecursive)
     {
@@ -1461,9 +1520,10 @@ extern "C"
     }
     else
     {
-      orxObject_FireTrigger(pstObject, zName, u32RefinementListLength > 0 ? (const orxSTRING *)azRefinementList : orxNULL, u32RefinementListLength);
+      eResult = orxObject_FireTrigger(pstObject, zName, u32RefinementListLength > 0 ? (const orxSTRING *)azRefinementList : orxNULL, u32RefinementListLength);
     }
-    RETURN_NONE;
+
+    RETURN_BOOL(eResult == orxSTATUS_SUCCESS);
   }
 
   BIND(Object, get_name)
@@ -1679,8 +1739,7 @@ extern "C"
 
   BIND(Config, get_sections)
   {
-    PY_CHECK_ARGC(1);
-    ARG_STR(zName, 0);
+    PY_CHECK_ARGC(0);
     py_Ref pyResult = py_retval();
     orxU32 u32Count = orxConfig_GetSectionCount();
     py_newlistn(pyResult, u32Count);
@@ -1693,8 +1752,7 @@ extern "C"
 
   BIND(Config, get_keys)
   {
-    PY_CHECK_ARGC(1);
-    ARG_STR(zName, 0);
+    PY_CHECK_ARGC(0);
     py_Ref pyResult = py_retval();
     orxU32 u32Count = orxConfig_GetKeyCount();
     py_newlistn(pyResult, u32Count);
@@ -1815,6 +1873,467 @@ extern "C"
 
   // Command functions
 
+  py_ItemRef orxPy_GetCommandCallbackList()
+  {
+    py_GlobalRef pyMod = py_getmodule("orx.command");
+    py_ItemRef pyCallbacks = py_getdict(pyMod, py_name(orxPY_KZ_COMMAND_CALLBACKS_NAME));
+    orxASSERT(pyCallbacks != NULL);
+    orxASSERT(py_islist(pyCallbacks));
+    return pyCallbacks;
+  }
+
+  orxU32 orxPy_FindAvailableCommandWrapperIndex()
+  {
+    orxU32 u32Result = orxU32_UNDEFINED;
+
+    py_ItemRef pyAllCallbacks = orxPy_GetCommandCallbackList();
+    int i64CallbackElements = py_list_len(pyAllCallbacks);
+    orxASSERT(i64CallbackElements == orxPY_COMMAND_MAX_COUNT);
+
+    for (orxU32 u32Index = 0; u32Index < i64CallbackElements; u32Index++)
+    {
+      py_ItemRef pyElement = py_list_getitem(pyAllCallbacks, u32Index);
+      if (py_isnone(pyElement))
+      {
+        u32Result = u32Index;
+        break;
+      }
+    }
+
+    return u32Result;
+  }
+
+  py_ObjectRef orxPy_GetCommandCallback(orxU32 _u32Index)
+  {
+    // Commands are stored in a list of (command, callback) tuples
+
+    py_ItemRef pyAllCallbacks = orxPy_GetCommandCallbackList();
+    py_ItemRef pyElement = py_list_getitem(pyAllCallbacks, _u32Index);
+    orxASSERT(py_istuple(pyElement));
+
+    return py_tuple_getitem(pyElement, 1);
+  }
+
+  void orxPy_SetCommandCallback(orxU32 _u32Index, py_Ref pyCommand, py_Ref _pyCallback)
+  {
+    // Commands are stored in a list of (command, callback) tuples
+
+    py_ItemRef pyAllCallbacks = orxPy_GetCommandCallbackList();
+    py_newtuple(py_r1(), 2);
+    py_tuple_setitem(py_r1(), 0, pyCommand);
+    py_tuple_setitem(py_r1(), 1, _pyCallback);
+    py_list_setitem(pyAllCallbacks, _u32Index, py_r1());
+  }
+
+  orxU32 orxPy_FindCommandCallbackIndex(py_Ref _pyCommand)
+  {
+    orxU32 u32Result = orxU32_UNDEFINED;
+
+    py_ItemRef pyAllCallbacks = orxPy_GetCommandCallbackList();
+    for (int i = 0; i < py_list_len(pyAllCallbacks); i++)
+    {
+      py_ItemRef pyElement = py_list_getitem(pyAllCallbacks, i);
+      orxASSERT(py_istuple(pyElement));
+
+      if (py_eq(_pyCommand, py_tuple_getitem(pyElement, 0)))
+      {
+        u32Result = i;
+        break;
+      }
+    }
+
+    return u32Result;
+  }
+
+  void orxPy_ClearCommandCallback(orxU32 _u32Index)
+  {
+    py_ItemRef pyAllCallbacks = orxPy_GetCommandCallbackList();
+    py_newnone(py_r1());
+    py_list_setitem(pyAllCallbacks, _u32Index, py_r1());
+  }
+
+  void orxPy_CommandVarToPython(py_OutRef _pyOut, const orxCOMMAND_VAR *_pstVar)
+  {
+    switch (_pstVar->eType)
+    {
+    case orxCOMMAND_VAR_TYPE_STRING:
+      py_newstr(_pyOut, _pstVar->zValue);
+      break;
+    case orxCOMMAND_VAR_TYPE_FLOAT:
+      py_newfloat(_pyOut, _pstVar->fValue);
+      break;
+    case orxCOMMAND_VAR_TYPE_S32:
+      py_newint(_pyOut, _pstVar->s32Value);
+      break;
+    case orxCOMMAND_VAR_TYPE_U32:
+      py_newint(_pyOut, _pstVar->u32Value);
+      break;
+    case orxCOMMAND_VAR_TYPE_S64:
+      py_newint(_pyOut, _pstVar->s64Value);
+      break;
+    case orxCOMMAND_VAR_TYPE_U64:
+      py_neworxguid(_pyOut, _pstVar->u64Value);
+      break;
+    case orxCOMMAND_VAR_TYPE_BOOL:
+      py_newbool(_pyOut, _pstVar->bValue);
+      break;
+    case orxCOMMAND_VAR_TYPE_VECTOR:
+      py_neworxvector(_pyOut, (orxVECTOR *)&_pstVar->vValue);
+      break;
+    case orxCOMMAND_VAR_TYPE_NUMERIC:
+      // Numeric can be any numeric type, keep string representation
+      py_newstr(_pyOut, _pstVar->zValue);
+      break;
+    default:
+      py_newnone(_pyOut);
+      break;
+    }
+  }
+
+  orxSTATUS orxPy_PythonToCommandVar(py_Ref _pyValue, orxCOMMAND_VAR *_pstVar)
+  {
+    orxSTATUS eResult = orxSTATUS_SUCCESS;
+
+    switch (_pstVar->eType)
+    {
+    case orxCOMMAND_VAR_TYPE_STRING:
+      if (py_istype(_pyValue, tp_str))
+      {
+        _pstVar->zValue = py_tostr(_pyValue);
+      }
+      else
+      {
+        eResult = orxSTATUS_FAILURE;
+      }
+      break;
+    case orxCOMMAND_VAR_TYPE_FLOAT:
+      if (!py_castfloat32(_pyValue, &_pstVar->fValue))
+      {
+        eResult = orxSTATUS_FAILURE;
+      }
+      break;
+    case orxCOMMAND_VAR_TYPE_S32:
+      if (py_istype(_pyValue, tp_int))
+      {
+        _pstVar->s32Value = (orxS32)py_toint(_pyValue);
+      }
+      else
+      {
+        eResult = orxSTATUS_FAILURE;
+      }
+      break;
+    case orxCOMMAND_VAR_TYPE_U32:
+      if (py_istype(_pyValue, tp_int))
+      {
+        _pstVar->u32Value = (orxU32)py_toint(_pyValue);
+      }
+      else
+      {
+        eResult = orxSTATUS_FAILURE;
+      }
+      break;
+    case orxCOMMAND_VAR_TYPE_S64:
+      if (py_istype(_pyValue, tp_int))
+      {
+        _pstVar->s64Value = (orxS64)py_toint(_pyValue);
+      }
+      else
+      {
+        eResult = orxSTATUS_FAILURE;
+      }
+      break;
+    case orxCOMMAND_VAR_TYPE_U64:
+      if (py_istype(_pyValue, tp_orxguid))
+      {
+        orxU64 *pu64GUID = (orxU64 *)py_touserdata(_pyValue);
+        _pstVar->u64Value = *pu64GUID;
+      }
+      else
+      {
+        eResult = orxSTATUS_FAILURE;
+      }
+      break;
+    case orxCOMMAND_VAR_TYPE_BOOL:
+      if (py_istype(_pyValue, tp_bool))
+      {
+        _pstVar->bValue = py_tobool(_pyValue);
+      }
+      else
+      {
+        eResult = orxSTATUS_FAILURE;
+      }
+      break;
+    case orxCOMMAND_VAR_TYPE_VECTOR:
+      if (py_istype(_pyValue, tp_orxvector))
+      {
+        orxVECTOR *pvVector = (orxVECTOR *)py_touserdata(_pyValue);
+        orxVector_Copy(&_pstVar->vValue, pvVector);
+      }
+      else
+      {
+        eResult = orxSTATUS_FAILURE;
+      }
+      break;
+    default:
+      eResult = orxSTATUS_FAILURE;
+      break;
+    }
+
+    return eResult;
+  }
+
+  // Generic dispatch function
+  void orxPy_DispatchCommandByIndex(orxU32 _u32Index,
+                                    orxU32 _u32ArgNumber,
+                                    const orxCOMMAND_VAR *_astArgList,
+                                    orxCOMMAND_VAR *_pstResult)
+  {
+    orxASSERT(_u32Index < orxPY_COMMAND_MAX_COUNT);
+    orxASSERT(_u32ArgNumber < orxPY_COMMAND_MAX_ARG_COUNT);
+
+    py_Ref pyCallback = orxPy_GetCommandCallback(_u32Index);
+
+    // Build argument list
+    orxS32 s32Argc = _u32ArgNumber;
+    py_Ref pyArgv = py_r0();
+
+    for (orxS32 i = 0; i < s32Argc; i++)
+    {
+      orxPy_CommandVarToPython(py_offset(pyArgv, i), &_astArgList[i]);
+    }
+
+    // Call Python callback
+    if (orxPy_CallN(pyCallback, s32Argc, pyArgv) == orxSTATUS_SUCCESS)
+    {
+      // Convert result back to orxCOMMAND_VAR
+      orxSTATUS eResult = orxPy_PythonToCommandVar(py_retval(), _pstResult);
+      orxASSERT(eResult == orxSTATUS_SUCCESS);
+    }
+  }
+
+  // C wrappers for Python command callbacks
+#define PYTHON_COMMAND_WRAPPER(INDEX)                                              \
+  void orxFASTCALL orxPy_CommandWrapper_##INDEX(orxU32 _u32ArgNumber,              \
+                                                const orxCOMMAND_VAR *_astArgList, \
+                                                orxCOMMAND_VAR *_pstResult)        \
+  {                                                                                \
+    orxPy_DispatchCommandByIndex(INDEX, _u32ArgNumber, _astArgList, _pstResult);   \
+  }
+
+  PYTHON_COMMAND_WRAPPER(0)
+  PYTHON_COMMAND_WRAPPER(1)
+  PYTHON_COMMAND_WRAPPER(2)
+  PYTHON_COMMAND_WRAPPER(3)
+  PYTHON_COMMAND_WRAPPER(4)
+  PYTHON_COMMAND_WRAPPER(5)
+  PYTHON_COMMAND_WRAPPER(6)
+  PYTHON_COMMAND_WRAPPER(7)
+  PYTHON_COMMAND_WRAPPER(8)
+  PYTHON_COMMAND_WRAPPER(9)
+  PYTHON_COMMAND_WRAPPER(10)
+  PYTHON_COMMAND_WRAPPER(11)
+  PYTHON_COMMAND_WRAPPER(12)
+  PYTHON_COMMAND_WRAPPER(13)
+  PYTHON_COMMAND_WRAPPER(14)
+  PYTHON_COMMAND_WRAPPER(15)
+  PYTHON_COMMAND_WRAPPER(16)
+  PYTHON_COMMAND_WRAPPER(17)
+  PYTHON_COMMAND_WRAPPER(18)
+  PYTHON_COMMAND_WRAPPER(19)
+  PYTHON_COMMAND_WRAPPER(20)
+  PYTHON_COMMAND_WRAPPER(21)
+  PYTHON_COMMAND_WRAPPER(22)
+  PYTHON_COMMAND_WRAPPER(23)
+  PYTHON_COMMAND_WRAPPER(24)
+  PYTHON_COMMAND_WRAPPER(25)
+  PYTHON_COMMAND_WRAPPER(26)
+  PYTHON_COMMAND_WRAPPER(27)
+  PYTHON_COMMAND_WRAPPER(28)
+  PYTHON_COMMAND_WRAPPER(29)
+  PYTHON_COMMAND_WRAPPER(30)
+  PYTHON_COMMAND_WRAPPER(31)
+
+#undef PYTHON_COMMAND_WRAPPER
+
+  // Wrapper function pointer table
+  typedef void(orxFASTCALL *orxPY_COMMAND_WRAPPER)(orxU32, const orxCOMMAND_VAR *, orxCOMMAND_VAR *);
+
+  static orxPY_COMMAND_WRAPPER sapfnCommandWrappers[orxPY_COMMAND_MAX_COUNT] = {
+      orxPy_CommandWrapper_0, orxPy_CommandWrapper_1, orxPy_CommandWrapper_2, orxPy_CommandWrapper_3,
+      orxPy_CommandWrapper_4, orxPy_CommandWrapper_5, orxPy_CommandWrapper_6, orxPy_CommandWrapper_7,
+      orxPy_CommandWrapper_8, orxPy_CommandWrapper_9, orxPy_CommandWrapper_10, orxPy_CommandWrapper_11,
+      orxPy_CommandWrapper_12, orxPy_CommandWrapper_13, orxPy_CommandWrapper_14, orxPy_CommandWrapper_15,
+      orxPy_CommandWrapper_16, orxPy_CommandWrapper_17, orxPy_CommandWrapper_18, orxPy_CommandWrapper_19,
+      orxPy_CommandWrapper_20, orxPy_CommandWrapper_21, orxPy_CommandWrapper_22, orxPy_CommandWrapper_23,
+      orxPy_CommandWrapper_24, orxPy_CommandWrapper_25, orxPy_CommandWrapper_26, orxPy_CommandWrapper_27,
+      orxPy_CommandWrapper_28, orxPy_CommandWrapper_29, orxPy_CommandWrapper_30, orxPy_CommandWrapper_31};
+
+  orxCOMMAND_VAR_TYPE orxPy_ToCommandVarType(const orxU32 _u32Type)
+  {
+    orxCOMMAND_VAR_TYPE eResult;
+
+    switch ((orxENUM)_u32Type)
+    {
+    case orxCOMMAND_VAR_TYPE_STRING:
+    case orxCOMMAND_VAR_TYPE_FLOAT:
+    case orxCOMMAND_VAR_TYPE_S64:
+    case orxCOMMAND_VAR_TYPE_U64:
+    case orxCOMMAND_VAR_TYPE_BOOL:
+    case orxCOMMAND_VAR_TYPE_VECTOR:
+    {
+      eResult = (orxCOMMAND_VAR_TYPE)_u32Type;
+      break;
+    }
+    default:
+    {
+      eResult = orxCOMMAND_VAR_TYPE_NONE;
+      break;
+    }
+    }
+
+    return eResult;
+  }
+
+  BIND(Command, register)
+  {
+    PY_CHECK_ARGC(5);
+    ARG_STR(zCommandName, 0);
+    py_Ref pyCommandName = py_arg(0);
+    py_Ref pyCallback = py_arg(1);
+    py_Ref pyRequired = py_arg(2);
+    py_Ref pyOptional = py_arg(3);
+    ARG_INT(s64ResultType, 4);
+
+    if (!py_callable(pyCallback))
+    {
+      return ValueError("Command callback must be callable");
+    }
+
+    if (!py_islist(pyRequired))
+    {
+      return ValueError("Required parameters must be a list");
+    }
+
+    if (!py_islist(pyOptional))
+    {
+      return ValueError("Optional parameters must be a list");
+    }
+
+    orxU32 u32RequiredCount = py_list_len(pyRequired);
+    orxU32 u32OptionalCount = py_list_len(pyOptional);
+    orxU32 u32TotalParams = u32RequiredCount + u32OptionalCount;
+
+    if (u32TotalParams > orxPY_COMMAND_MAX_ARG_COUNT)
+    {
+      return ValueError("Python commands can have a maximum total of %d required + optional arguments");
+    }
+
+    orxU32 u32WrapperIndex = orxPy_FindAvailableCommandWrapperIndex();
+
+    if (u32WrapperIndex == orxU32_UNDEFINED)
+    {
+      return RuntimeError("Maximum Python command registrations reached (limit: %d)", orxPY_COMMAND_MAX_COUNT);
+    }
+
+    orxCOMMAND_VAR_DEF *astParamList = orxNULL;
+    if (u32TotalParams > 0)
+    {
+      astParamList = (orxCOMMAND_VAR_DEF *)orxMemory_Allocate(u32TotalParams * sizeof(orxCOMMAND_VAR_DEF), orxMEMORY_TYPE_TEMP);
+      if (astParamList == orxNULL)
+      {
+        return RuntimeError("Failed to allocate parameter list");
+      }
+
+      for (orxU32 u32ParamCounter = 0; u32ParamCounter < u32TotalParams; u32ParamCounter++)
+      {
+        py_Ref pyParams = u32ParamCounter < u32RequiredCount ? pyRequired : pyOptional;
+        orxU32 u32ListIndex = u32ParamCounter < u32RequiredCount ? u32ParamCounter : u32ParamCounter - u32RequiredCount;
+        py_Ref pyParam = py_list_getitem(pyParams, u32ListIndex);
+        if (!py_istype(pyParam, tp_tuple) || py_tuple_len(pyParam) != 2)
+        {
+          orxMemory_Free(astParamList);
+          return ValueError("Each param must be a (name, type) tuple");
+        }
+
+        py_Ref pyParamName = py_tuple_getitem(pyParam, 0);
+        py_Ref pyParamType = py_tuple_getitem(pyParam, 1);
+
+        if (!py_istype(pyParamName, tp_str) || !py_istype(pyParamType, tp_int))
+        {
+          orxMemory_Free(astParamList);
+          return ValueError("Parameter name must be a str and parameter type must be an int");
+        }
+
+        astParamList[u32ParamCounter].zName = py_tostr(pyParamName);
+        astParamList[u32ParamCounter].eType = orxPy_ToCommandVarType(py_toint(pyParamType));
+
+        if (astParamList[u32ParamCounter].eType == orxCOMMAND_VAR_TYPE_NONE)
+        {
+          orxMemory_Free(astParamList);
+          return ValueError("Invalid parameter type: %d", py_toint(pyParamType));
+        }
+      }
+    }
+
+    orxCOMMAND_VAR_DEF stResult;
+    stResult.zName = "Result";
+    stResult.eType = orxPy_ToCommandVarType(s64ResultType);
+
+    if (stResult.eType == orxCOMMAND_VAR_TYPE_NONE)
+    {
+      if (astParamList != orxNULL)
+      {
+        orxMemory_Free(astParamList);
+      }
+      return ValueError("Invalid result type: %d", s64ResultType);
+    }
+
+    orxSTATUS eStatus = orxCommand_Register(
+        zCommandName,
+        sapfnCommandWrappers[u32WrapperIndex],
+        u32RequiredCount,
+        u32OptionalCount,
+        astParamList,
+        &stResult);
+
+    if (eStatus == orxSTATUS_FAILURE)
+    {
+      if (astParamList != orxNULL)
+      {
+        orxMemory_Free(astParamList);
+      }
+      return RuntimeError("Failed to register command with orx");
+    }
+
+    orxPy_SetCommandCallback(u32WrapperIndex, pyCommandName, pyCallback);
+
+    RETURN_NONE;
+  }
+
+  BIND(Command, unregister)
+  {
+    PY_CHECK_ARGC(1);
+    ARG_STR(zCommandName, 0);
+    py_Ref pyCommandName = py_arg(0);
+
+    orxU32 u32WrapperIndex = orxPy_FindCommandCallbackIndex(pyCommandName);
+    if (u32WrapperIndex == orxU32_UNDEFINED)
+    {
+      return ValueError("Command '%s' is not registered", zCommandName);
+    }
+
+    orxSTATUS eStatus = orxCommand_Unregister(zCommandName);
+
+    if (eStatus == orxSTATUS_FAILURE)
+    {
+      return RuntimeError("Failed to unregister command from orx");
+    }
+
+    orxPy_ClearCommandCallback(u32WrapperIndex);
+
+    RETURN_NONE;
+  }
+
   BIND(Command, evaluate)
   {
     ARG_STR(zCommand, 0);
@@ -1887,6 +2406,18 @@ extern "C"
     RETURN_BOOL(orxInput_IsSetEnabled(zName));
   }
 
+  BIND(Input, get_next)
+  {
+    PY_CHECK_ARGC(1);
+    ARG_STR_OR_NONE(zName, 0);
+    const orxSTRING zNext = orxInput_GetNext(zName);
+    if (zNext == orxNULL)
+    {
+      RETURN_NONE;
+    }
+    RETURN_STR(zNext);
+  }
+
   BIND(Input, get_all)
   {
     PY_CHECK_ARGC(0);
@@ -1905,6 +2436,13 @@ extern "C"
     PY_CHECK_ARGC(1);
     ARG_STR(zName, 0);
     RETURN_BOOL(orxInput_IsActive(zName));
+  }
+
+  BIND(Input, has_new_status)
+  {
+    PY_CHECK_ARGC(1);
+    ARG_STR(zName, 0);
+    RETURN_BOOL(orxInput_HasNewStatus(zName));
   }
 
   BIND(Input, has_been_activated)
@@ -1953,7 +2491,7 @@ extern "C"
     RETURN_NONE;
   }
 
-  // Type wrappers
+  // Vector functions
 
   BIND(Vector, __new__)
   {
@@ -2151,6 +2689,53 @@ extern "C"
     RETURN_VECTOR(&vRes);
   }
 
+  BIND(FX, __new__)
+  {
+    PY_CHECK_ARGC(2);
+    ARG_STR(zName, 1);
+    orxFX *pstFX = orxFX_CreateFromConfig(zName);
+    if (pstFX == orxNULL)
+    {
+      return ValueError("Unable to create FX %s", zName);
+    }
+    RETURN_FX_OR_NONE(pstFX);
+  }
+
+  BIND(FX, create_from_config)
+  {
+    PY_CHECK_ARGC(1);
+    ARG_STR(zName, 0);
+    orxFX *pstFX = orxFX_CreateFromConfig(zName);
+    RETURN_FX_OR_NONE(pstFX);
+  }
+
+  BIND(FX, get_float)
+  {
+    PY_CHECK_ARGC(3);
+    ARG_FX(pstFX, 0);
+    ARG_FLOAT(fPreviousTime, 1);
+    ARG_FLOAT(fTime, 2);
+    RETURN_FLOAT(orxFX_GetFloat(pstFX, fPreviousTime, fTime));
+  }
+
+  BIND(FX, get_vector)
+  {
+    PY_CHECK_ARGC(3);
+    ARG_FX(pstFX, 0);
+    ARG_FLOAT(fPreviousTime, 1);
+    ARG_FLOAT(fTime, 2);
+
+    orxVECTOR vVector;
+    if (orxFX_GetVector(pstFX, fPreviousTime, fTime, &vVector) == orxNULL)
+    {
+      return ValueError("Invalid vector FX from time %g to %g", fPreviousTime, fTime);
+    }
+
+    RETURN_VECTOR(&vVector);
+  }
+
+  // Clock functions
+
   BIND(Clock, __new__)
   {
     if (argc != 1 && argc != 2)
@@ -2202,13 +2787,13 @@ extern "C"
     PY_CHECK_ARGC(2);
     py_Ref pySelf = py_arg(0);
     py_Ref pyOther = py_arg(1);
-    if (!py_checktype(pySelf, tp_orxcallbackid))
+    if (!py_checktype(pyOther, tp_orxcallbackid))
     {
       RETURN_BOOL(false);
     }
 
-    py_i64 **piSelfID = py_touserdata(pySelf);
-    py_i64 **piOtherID = py_touserdata(pyOther);
+    py_i64 **piSelfID = (py_i64 **)py_touserdata(pySelf);
+    py_i64 **piOtherID = (py_i64 **)py_touserdata(pyOther);
 
     RETURN_BOOL(*piSelfID != orxNULL && *piOtherID != orxNULL && (**piSelfID) == (**piOtherID));
   }
@@ -2218,7 +2803,7 @@ extern "C"
     PY_CHECK_ARGC(1);
     py_Ref pySelf = py_arg(0);
 
-    py_i64 **piID = py_touserdata(pySelf);
+    py_i64 **piID = (py_i64 **)py_touserdata(pySelf);
     if (*piID == orxNULL)
     {
       return ValueError("Cannot hash invalid CallbackID");
@@ -2232,7 +2817,7 @@ extern "C"
     PY_CHECK_ARGC(1);
     py_Ref pySelf = py_arg(0);
 
-    py_i64 **piID = py_touserdata(pySelf);
+    py_i64 **piID = (py_i64 **)py_touserdata(pySelf);
 
     RETURN_BOOL(*piID != orxNULL);
   }
@@ -2245,15 +2830,15 @@ extern "C"
     return pyAllCallbacks;
   }
 
-  void orxPy_SetClockCallback(py_Ref pyOut, py_Ref _pyCallback)
+  void orxPy_SetClockCallback(py_Ref _pyOut, py_Ref _pyCallback)
   {
     py_Ref pyCallbacks = orxPy_GetClockCallbackDict();
 
-    py_neworxcallbackid(pyOut, _pyCallback);
-    py_i64 **piCallbackKey = py_touserdata(pyOut);
+    py_neworxcallbackid(_pyOut, _pyCallback);
+    py_i64 **piCallbackKey = (py_i64 **)py_touserdata(_pyOut);
 
     // Add callback to the dict to keep it alive
-    py_dict_setitem_by_int(pyCallbacks, **piCallbackKey, pyOut);
+    py_dict_setitem_by_int(pyCallbacks, **piCallbackKey, _pyOut);
   }
 
   void orxPy_GetClockCallbackID(py_Ref _pyCallbackID, void *_pContext)
@@ -2261,7 +2846,7 @@ extern "C"
     orxASSERT(_pyCallbackID != NULL);
     orxASSERT(_pContext != orxNULL);
 
-    py_i64 *piCallbackKey = _pContext;
+    py_i64 *piCallbackKey = (py_i64 *)_pContext;
 
     py_Ref pyAllCallbacks = orxPy_GetClockCallbackDict();
 
@@ -2275,13 +2860,13 @@ extern "C"
   {
     orxASSERT(_pyCallbackID != NULL);
 
-    py_i64 **ppiCallbackKey = py_touserdata(_pyCallbackID);
+    py_i64 **ppiCallbackKey = (py_i64 **)py_touserdata(_pyCallbackID);
     orxASSERT(*ppiCallbackKey != orxNULL);
 
     py_Ref pyAllCallbacks = orxPy_GetClockCallbackDict();
 
     int iStatus = py_dict_delitem_by_int(pyAllCallbacks, **ppiCallbackKey);
-    orxASSERT(iStatus = 1);
+    orxASSERT(iStatus == 1);
 
     PK_FREE(*ppiCallbackKey);
   }
@@ -2316,9 +2901,9 @@ extern "C"
     }
 
     orxPy_SetClockCallback(py_r0(), pyCallback);
-    py_i64 **ppi64ID = py_touserdata(py_r0());
+    py_i64 **ppi64ID = (py_i64 **)py_touserdata(py_r0());
 
-    orxSTATUS eStatus = orxClock_Register(pstClock, orxPy_ClockCallback, (void *)(*ppi64ID), orxMODULE_ID_MAIN, ePriority);
+    orxSTATUS eStatus = orxClock_Register(pstClock, orxPy_ClockCallback, (void *)(*ppi64ID), orxMODULE_ID_MAIN, (orxCLOCK_PRIORITY)ePriority);
     if (eStatus == orxSTATUS_FAILURE)
     {
       orxPy_ClearClockCallback(py_r0());
@@ -2335,7 +2920,7 @@ extern "C"
     PY_CHECK_ARG_TYPE(1, tp_orxcallbackid);
     py_Ref pyCallbackID = py_arg(1);
 
-    py_i64 **ppi64ID = py_touserdata(pyCallbackID);
+    py_i64 **ppi64ID = (py_i64 **)py_touserdata(pyCallbackID);
 
     if (*ppi64ID == orxNULL)
     {
@@ -2353,6 +2938,8 @@ extern "C"
 
     RETURN_NONE;
   }
+
+  // Viewport functions
 
   BIND(Viewport, __new__)
   {
@@ -2486,6 +3073,18 @@ extern "C"
     py_bindmethod(pyType, "delete", BINDING_NAME(Viewport, delete));
 
     py_bind(pyMod, "create_from_config(section_name: str) -> Viewport | None", BINDING_NAME(Viewport, create_from_config));
+  }
+
+  void orxPy_AddModuleFX()
+  {
+    py_Ref pyMod = py_newmodule("orx.fx");
+    py_Type pyType = py_newtype("FX", tp_object, pyMod, orxNULL);
+
+    tp_orxfx = pyType;
+
+    py_bindmagic(pyType, __new__, BINDING_NAME(FX, __new__));
+
+    py_bind(pyMod, "create_from_config(section_name: str) -> FX | None", BINDING_NAME(FX, create_from_config));
   }
 
   void orxPy_AddModuleClock()
@@ -2649,8 +3248,8 @@ extern "C"
     BIND_METHOD("set_angular_velocity(self, velocity: float) -> None", set_angular_velocity);
     BIND_METHOD("get_angular_velocity(self) -> float", get_angular_velocity);
 
-    BIND_METHOD("set_custom_gravity(self, dir: Vector) -> None", set_custom_gravity);
-    BIND_METHOD("get_custom_gravity(self) -> Vector", get_custom_gravity);
+    BIND_METHOD("set_custom_gravity(self, dir: Vector | None) -> None", set_custom_gravity);
+    BIND_METHOD("get_custom_gravity(self) -> Vector | None", get_custom_gravity);
 
     BIND_METHOD("get_mass(self) -> float", get_mass);
     BIND_METHOD("get_mass_center(self) -> Vector", get_mass_center);
@@ -2692,7 +3291,7 @@ extern "C"
 
     BIND_METHOD("add_trigger(self, name: str, recursive: bool = False) -> None", add_trigger);
     BIND_METHOD("remove_trigger(self, name: str, recursive: bool = False) -> None", remove_trigger);
-    BIND_METHOD("fire_trigger(self, name: str, refinement: list[str] | None = None, recursive: bool = False) -> None", fire_trigger);
+    BIND_METHOD("fire_trigger(self, name: str, refinement: list[str] | None = None, recursive: bool = False) -> bool", fire_trigger);
 
     BIND_METHOD("get_name(self) -> str", get_name);
 
@@ -2762,18 +3361,19 @@ extern "C"
 #undef RETURN_OBJECT_OR_NONE
 #undef RETURN_VIEWPORT_OR_NONE
 
-  orxSTATUS orxPy_ExecSource(const orxSTRING zPath)
+  orxSTATUS orxPy_ExecSource(const orxSTRING _zPath)
   {
     orxSTATUS eResult = orxSTATUS_FAILURE;
 
     // Load source
-    orxCHAR *pBuffer = orxPy_ReadSource(zPath);
+    int iDataSize = 0;
+    orxCHAR *pBuffer = orxPy_ReadSource(_zPath, &iDataSize);
 
     if (pBuffer != orxNULL)
     {
       py_StackRef pyStackPos = py_peek(0);
 
-      if (py_exec(pBuffer, zPath, EXEC_MODE, orxNULL))
+      if (py_exec(pBuffer, _zPath, EXEC_MODE, orxNULL))
       {
         eResult = orxSTATUS_SUCCESS;
       }
@@ -2848,12 +3448,31 @@ extern "C"
     // Register command module
     py_Ref pyMod = py_newmodule("orx.command");
 
-#define BIND_FUNC(sig, name) py_bind(pyMod, sig, BINDING_NAME(Command, name))
-
     // Bind command functions
-    BIND_FUNC("evaluate(command: str, guid: Guid | None = None) -> None", evaluate);
+    py_bindfunc(pyMod, "evaluate", BINDING_NAME(Command, evaluate));
+    py_bindfunc(pyMod, "register", BINDING_NAME(Command, register));
+    py_bindfunc(pyMod, "unregister", BINDING_NAME(Command, unregister));
 
-#undef BIND_FUNC
+    // Bind parameter type constants
+#define BIND_CONST(pyName, orxName) py_newint(py_emplacedict(pyMod, py_name(#pyName)), orxCOMMAND_VAR_TYPE_##orxName);
+
+    BIND_CONST(STRING, STRING)
+    BIND_CONST(FLOAT, FLOAT)
+    BIND_CONST(INT, S64)
+    BIND_CONST(GUID, U64)
+    BIND_CONST(BOOL, BOOL)
+    BIND_CONST(VECTOR, VECTOR)
+
+#undef BIND_CONST
+
+    // List for storing command callback references
+    py_ItemRef pyCallbacks = py_emplacedict(pyMod, py_name(orxPY_KZ_COMMAND_CALLBACKS_NAME));
+    py_newlistn(pyCallbacks, orxPY_COMMAND_MAX_COUNT);
+    for (int i = 0; i < orxPY_COMMAND_MAX_COUNT; i++)
+    {
+      py_newnone(py_r0());
+      py_list_setitem(pyCallbacks, i, py_r0());
+    }
   }
 
   void orxPy_AddModuleInput()
@@ -2875,9 +3494,11 @@ extern "C"
     BIND_FUNC("enable_set(name: str, enable: bool = True) -> None", enable_set);
     BIND_FUNC("is_set_enabled(name: str) -> bool", is_set_enabled);
 
+    BIND_FUNC("get_next(name: str | None) -> str | None", get_next);
     BIND_FUNC("get_all() -> list[str]", get_all);
 
     BIND_FUNC("is_active(name: str) -> bool", is_active);
+    BIND_FUNC("has_new_status(name: str) -> bool", has_new_status);
     BIND_FUNC("has_been_activated(name: str) -> bool", has_been_activated);
     BIND_FUNC("has_been_deactivated(name: str) -> bool", has_been_deactivated);
 
@@ -2904,6 +3525,7 @@ extern "C"
     orxPy_AddModuleInput();
     orxPy_AddModuleMouse();
     orxPy_AddModuleObject();
+    orxPy_AddModuleFX();
     orxPy_AddModuleResource();
   }
 
@@ -2941,7 +3563,7 @@ extern "C"
       }
       default:
       {
-        orxLOG(orxPY_KZ_LOG_TAG "orxPy_EventHandler: Unsupported object event %d", _pstEvent->eID);
+        orxDEBUG_PRINT(orxDEBUG_LEVEL_PLUGIN, orxPY_KZ_LOG_TAG "orxPy_EventHandler: Unsupported object event %d", _pstEvent->eID);
         orxASSERT(orxFALSE);
         break;
       }
@@ -2964,8 +3586,8 @@ extern "C"
           {
             // Build argument list
             orxS32 s32Argc = 2;
+            // See orxPy_CallN's comments for why this uses py_r0 and py_offset
             py_Ref pyArgv = py_r0();
-            py_newlistn(pyArgv, s32Argc);
             py_neworxobject(py_offset(pyArgv, 0), pstSender);
             py_neworxobject(py_offset(pyArgv, 1), pstRecipient);
             // Call handler
@@ -2976,7 +3598,7 @@ extern "C"
       }
       default:
       {
-        orxLOG(orxPY_KZ_LOG_TAG "orxPy_EventHandler: Unsupported spawner event %d", _pstEvent->eID);
+        orxDEBUG_PRINT(orxDEBUG_LEVEL_PLUGIN, orxPY_KZ_LOG_TAG "orxPy_EventHandler: Unsupported spawner event %d", _pstEvent->eID);
         orxASSERT(orxFALSE);
         break;
       }
@@ -2996,8 +3618,8 @@ extern "C"
 
           // Build argument list
           orxS32 s32Argc = 6;
+          // See orxPy_CallN's comments for why this uses py_r0 and py_offset
           py_Ref pyArgv = py_r0();
-          py_newlistn(pyArgv, s32Argc);
           py_neworxobject(py_offset(pyArgv, 0), (orxOBJECT *)_pstEvent->hSender);
           py_newstr(py_offset(pyArgv, 1), orxBody_GetPartName(pstPayload->pstSenderPart));
           py_neworxobject(py_offset(pyArgv, 2), (orxOBJECT *)_pstEvent->hRecipient);
@@ -3019,7 +3641,7 @@ extern "C"
           // Build argument list
           orxS32 s32Argc = 4;
           py_Ref pyArgv = py_r0();
-          py_newlistn(pyArgv, s32Argc);
+          // See orxPy_CallN's comments for why this uses py_r0 and py_offset
           py_neworxobject(py_offset(pyArgv, 0), (orxOBJECT *)_pstEvent->hSender);
           py_newstr(py_offset(pyArgv, 1), orxBody_GetPartName(pstPayload->pstSenderPart));
           py_neworxobject(py_offset(pyArgv, 2), (orxOBJECT *)_pstEvent->hRecipient);
@@ -3031,7 +3653,7 @@ extern "C"
       }
       default:
       {
-        orxLOG(orxPY_KZ_LOG_TAG "orxPy_EventHandler: Unsupported physics event %d", _pstEvent->eID);
+        orxDEBUG_PRINT(orxDEBUG_LEVEL_PLUGIN, orxPY_KZ_LOG_TAG "orxPy_EventHandler: Unsupported physics event %d", _pstEvent->eID);
         orxASSERT(orxFALSE);
         break;
       }
@@ -3049,7 +3671,7 @@ extern "C"
         // Build argument list
         orxS32 s32Argc = 4;
         py_Ref pyArgv = py_r0();
-        py_newlistn(pyArgv, s32Argc);
+        // See orxPy_CallN's comments for why this uses py_r0 and py_offset
         py_neworxobject(py_offset(pyArgv, 0), (orxOBJECT *)_pstEvent->hSender);
         py_newstr(py_offset(pyArgv, 1), pstPayload->zShaderName);
         py_newstr(py_offset(pyArgv, 2), pstPayload->zParamName);
@@ -3091,7 +3713,7 @@ extern "C"
     }
     default:
     {
-      orxLOG(orxPY_KZ_LOG_TAG "orxPy_EventHandler: Unsupported event (%d, %d)", _pstEvent->eType, _pstEvent->eID);
+      orxDEBUG_PRINT(orxDEBUG_LEVEL_PLUGIN, orxPY_KZ_LOG_TAG "orxPy_EventHandler: Unsupported event (%d, %d)", _pstEvent->eType, _pstEvent->eID);
       orxASSERT(orxFALSE);
       break;
     }
@@ -3103,7 +3725,7 @@ extern "C"
     return eResult;
   }
 
-  void orxPy_VMCtorCallback(int iVMIndex)
+  void orxPy_VMCtorCallback(int _iVMIndex)
   {
     // Setup hooks for imports and printing
     py_Callbacks *pstCallbacks = py_callbacks();
@@ -3112,7 +3734,7 @@ extern "C"
     pstCallbacks->print = orxPy_Print;
   }
 
-  void orxPy_VMDtorCallback(int iVMIndex)
+  void orxPy_VMDtorCallback(int _iVMIndex)
   {
   }
 
@@ -3123,21 +3745,8 @@ extern "C"
     // Not already initialized?
     if (sstPy.bInitialized == orxFALSE)
     {
-      // Init variables
+      // Initialize binding state and function references to 0/NULL
       orxMemory_Zero(&(sstPy), sizeof(orxPY));
-      sstPy.pyMod = orxNULL;
-      sstPy.pyInit = 0;
-      sstPy.pyUpdate = 0;
-      sstPy.pyCameraUpdate = 0;
-      sstPy.pyExit = 0;
-      sstPy.pyOnCreate = 0;
-      sstPy.pyOnDelete = 0;
-      sstPy.pyOnSpawn = 0;
-      sstPy.pyOnCollide = 0;
-      sstPy.pyOnShaderParam = 0;
-
-      // Initialize callback ID counter
-      sstPy.i64CallbackIDCounter = 0;
 
       // Set pocketpy application callbacks
       py_AppCallbacks *pstAppCallbacks = py_appcallbacks();
@@ -3244,6 +3853,11 @@ extern "C"
 
       // Read and compile main Python source
       eResult = orxPy_ExecSource(zSource);
+
+      if (eResult != orxSTATUS_SUCCESS)
+      {
+        return orxSTATUS_FAILURE;
+      }
     }
 
     orxConfig_PopSection();
@@ -3277,28 +3891,14 @@ extern "C"
       // Free Python VM memory
       py_finalize();
 
-      // Reset callback references
-      sstPy.pyMod = orxNULL;
-      sstPy.pyInit = 0;
-      sstPy.pyUpdate = 0;
-      sstPy.pyCameraUpdate = 0;
-      sstPy.pyExit = 0;
-      sstPy.pyOnCreate = 0;
-      sstPy.pyOnDelete = 0;
-      sstPy.pyOnSpawn = 0;
-      sstPy.pyOnCollide = 0;
-      sstPy.pyOnSeparate = 0;
-      sstPy.pyOnShaderParam = 0;
-
       // Remove event handler
       orxEvent_RemoveHandler(orxEVENT_TYPE_OBJECT, orxPy_EventHandler);
       orxEvent_RemoveHandler(orxEVENT_TYPE_SPAWNER, orxPy_EventHandler);
       orxEvent_RemoveHandler(orxEVENT_TYPE_PHYSICS, orxPy_EventHandler);
       orxEvent_RemoveHandler(orxEVENT_TYPE_SHADER, orxPy_EventHandler);
 
-      // Update status
-      sstPy.bInitialized = orxFALSE;
-      sstPy.i64CallbackIDCounter = 0;
+      // Reset binding state and function references to 0/NULL
+      orxMemory_Zero(&(sstPy), sizeof(orxPY));
 
       // Unregister Python commands
       orxCOMMAND_UNREGISTER(orxPY_KZ_COMMAND_EXEC);

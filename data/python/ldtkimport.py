@@ -1,7 +1,7 @@
 import json
 import ldtk
-import miniscroll
 import orx
+import pyscroll
 
 def _cast_field[T](field: ldtk.FieldInstance, type_: type[T]) -> T:
   """Cast an LDtk field value to a native Python type, with runtime validation"""
@@ -353,10 +353,10 @@ def _create_level_config(level: ldtk.Level, tilesets: list[ldtk.TilesetDefinitio
 
   return name
 
-class LdtkMap(miniscroll.Mini):
+class LdtkMap(pyscroll.ScrollObject):
   _project: ldtk.Coordinate
 
-  def on_create(self) -> None:
+  def __init__(self) -> None:
     source = orx.resource.read("Map", orx.config.get_string("Map"))
     self._project = ldtk.Coordinate.from_dict(json.loads(source.decode()))
 

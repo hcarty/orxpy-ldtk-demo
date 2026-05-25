@@ -138,7 +138,11 @@ solution "pyldtk"
 
     configuration {"*Profile*"}
         targetsuffix ("p")
-        defines {"__orxPROFILER__" ,"NDEBUG"}
+        defines
+        {
+            "NDEBUG",
+            "__orxPROFILER__"
+        }
         flags {"Optimize", "NoRTTI"}
         links {"orxp"}
 
